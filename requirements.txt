@@ -6,3 +6,4 @@ reportlab>=4.0
 Pillow>=10.0
 markdown>=3.5  # .md files are rendered (headings, lists, tables) before converting to PDF
 gunicorn>=22.0  # production server (Render / Docker)
+anthropic>=0.125  # AI signature extraction (Claude finds the signature in a photo); needs ANTHROPIC_API_KEY

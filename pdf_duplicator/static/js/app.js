@@ -1846,11 +1846,16 @@ document.addEventListener("DOMContentLoaded", () => {
             tabDraw.classList.add("hidden");
             tabUpload.classList.add("hidden");
             tabLibrary.classList.add("hidden");
+            if (tabExtract) tabExtract.classList.add("hidden");
 
             if (tab.dataset.tab === "draw") {
                 tabDraw.classList.remove("hidden");
             } else if (tab.dataset.tab === "upload") {
                 tabUpload.classList.remove("hidden");
+            } else if (tab.dataset.tab === "extract" && tabExtract) {
+                tabExtract.classList.remove("hidden");
+                // The shared "active signature" may still hold an upload from the other tab.
+                if (extractState.dataUrl) store.setActiveSignature(extractState.dataUrl);
             } else if (tab.dataset.tab === "library") {
                 tabLibrary.classList.remove("hidden");
                 renderSavedLibrary(store.state.signature.savedSignatures);
@@ -2152,10 +2157,248 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     });
 
+    // --- AI extract: Claude locates the signature in a photo/scan/PDF; the server cuts it out ---
+    const tabExtract = document.getElementById("tabExtract");
+    const extractFileInput = document.getElementById("extractFileInput");
+    const extractDropzone = document.getElementById("extractDropzone");
+    const extractControls = document.getElementById("extractControls");
+    const extractPreview = document.getElementById("extractPreview");
+    const extractImg = document.getElementById("extractImg");
+    const extractSensitivity = document.getElementById("extractSensitivity");
+    const extractPageField = document.getElementById("extractPageField");
+    const extractPage = document.getElementById("extractPage");
+    const extractRetryBtn = document.getElementById("extractRetryBtn");
+    const extractCropBtn = document.getElementById("extractCropBtn");
+    const extractCropView = document.getElementById("extractCropView");
+    const extractCropStage = document.getElementById("extractCropStage");
+    const extractCropImg = document.getElementById("extractCropImg");
+    const extractCropBox = document.getElementById("extractCropBox");
+    const extractCropApplyBtn = document.getElementById("extractCropApplyBtn");
+    const extractCropCancelBtn = document.getElementById("extractCropCancelBtn");
+    // Whether the server has a Claude key. Without one, picking a file goes straight to cropping.
+    const extractAiOn = !!tabExtract && tabExtract.dataset.ai === "1";
+    // file: the chosen File; box: [l,t,r,b] fractions -- where Claude found the signature or the
+    // crop the user drew (reused when only the sensitivity changes, so tuning doesn't cost another
+    // API call); exactBox: box is a user crop (used as-is, not padded); dataUrl: current result;
+    // preview: {page, url} of the upright image the crop is drawn on; cropDraft: box being drawn.
+    const extractState = { file: null, box: null, exactBox: false, dataUrl: null, busy: false, seq: 0,
+                           preview: null, cropDraft: null };
+
+    async function runExtract({ reuseBox }) {
+        if (!extractState.file) return;
+        const seq = ++extractState.seq;
+        extractState.busy = true;
+        extractPreview.classList.add("busy");
+        const askingClaude = !reuseBox && extractAiOn;
+        showSigHint(askingClaude ? "Claude is looking for the signature…" : "Removing the background…", "info");
+
+        const form = new FormData();
+        form.append("file", extractState.file);
+        form.append("sensitivity", extractSensitivity.value);
+        form.append("page", extractPage.value || "1");
+        if (reuseBox && extractState.box) {
+            form.append("box", JSON.stringify(extractState.box));
+            if (extractState.exactBox) form.append("exact_box", "1");
+        }
+        try {
+            const res = await fetch("/api/extract-signature", { method: "POST", body: form });
+            const data = await res.json().catch(() => ({}));
+            if (seq !== extractState.seq) return; // a newer request superseded this one
+            if (!res.ok || !data.success) throw new Error(data.error || `Extraction failed (${res.status}).`);
+            if (data.ai_used) extractState.exactBox = false;
+            extractState.box = data.box;
+            extractState.dataUrl = data.data_url;
+            extractImg.src = data.data_url;
+            extractControls.classList.remove("hidden");
+            extractDropzone.classList.add("hidden");
+            store.setActiveSignature(data.data_url);
+            if (data.ai_used) showSigHint("Signature found. Use Crop to adjust the area, or the sensitivity if strokes are missing.", "info");
+            else showSigHint(extractState.box ? null : data.note, "info");
+        } catch (err) {
+            if (seq !== extractState.seq) return;
+            showSigHint(err.message || "Extraction failed.");
+        } finally {
+            if (seq === extractState.seq) {
+                extractState.busy = false;
+                extractPreview.classList.remove("busy");
+            }
+        }
+    }
+
+    if (tabExtract) {
+        const openPicker = () => extractFileInput.click();
+        extractDropzone.addEventListener("click", openPicker);
+        extractDropzone.addEventListener("keydown", (e) => {
+            if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openPicker(); }
+        });
+        extractDropzone.addEventListener("dragover", (e) => e.preventDefault());
+        extractDropzone.addEventListener("drop", (e) => {
+            e.preventDefault();
+            const f = e.dataTransfer && e.dataTransfer.files[0];
+            if (f) startExtract(f);
+        });
+        extractFileInput.addEventListener("change", (e) => {
+            const f = e.target.files && e.target.files[0];
+            if (f) startExtract(f);
+            extractFileInput.value = ""; // allow re-picking the same file
+        });
+        extractRetryBtn.addEventListener("click", openPicker);
+        extractCropBtn.addEventListener("click", openCrop);
+        extractCropCancelBtn.addEventListener("click", () => {
+            closeCrop();
+            // Nothing extracted yet (no-key flow): back to choosing a file.
+            if (!extractState.dataUrl) resetExtract();
+        });
+        extractCropApplyBtn.addEventListener("click", () => {
+            if (!extractState.cropDraft) return;
+            extractState.box = extractState.cropDraft;
+            extractState.exactBox = true;
+            closeCrop();
+            runExtract({ reuseBox: true });
+        });
+        initCropDrawing();
+
+        let sensTimer = null;
+        extractSensitivity.addEventListener("input", () => {
+            clearTimeout(sensTimer);
+            if (isCropOpen()) return; // applied together with the crop
+            sensTimer = setTimeout(() => runExtract({ reuseBox: true }), 250);
+        });
+        // A different PDF page: the old box and preview no longer apply.
+        extractPage.addEventListener("change", () => {
+            extractState.box = null;
+            extractState.exactBox = false;
+            if (extractAiOn) { closeCrop(); runExtract({ reuseBox: false }); }
+            else openCrop();
+        });
+    }
+
+    function resetExtract() {
+        Object.assign(extractState, { file: null, box: null, exactBox: false, dataUrl: null, preview: null, cropDraft: null });
+        extractState.seq++; // drop any in-flight result
+        extractImg.src = "";
+        extractControls.classList.add("hidden");
+        extractDropzone.classList.remove("hidden");
+        showSigHint(null);
+    }
+
+    function startExtract(file) {
+        const isPdf = file.type === "application/pdf" || /\.pdf$/i.test(file.name);
+        Object.assign(extractState, { file, box: null, exactBox: false, dataUrl: null, preview: null, cropDraft: null });
+        extractPage.value = "1";
+        extractPageField.classList.toggle("hidden", !isPdf);
+        extractImg.src = "";
+        extractControls.classList.remove("hidden");
+        extractDropzone.classList.add("hidden");
+        closeCrop();
+        if (extractAiOn) runExtract({ reuseBox: false });
+        else openCrop();
+    }
+
+    // --- Crop: drag a box over the upright image; coordinates are 0..1 fractions of it ---
+    const isCropOpen = () => !extractCropView.classList.contains("hidden");
+
+    function closeCrop() {
+        extractCropView.classList.add("hidden");
+        extractPreview.classList.remove("hidden");
+        extractCropBtn.classList.remove("hidden");
+    }
+
+    function drawCropBox(box) {
+        if (!box) { extractCropBox.classList.add("hidden"); return; }
+        const [l, t, r, b] = box;
+        Object.assign(extractCropBox.style, {
+            left: `${l * 100}%`, top: `${t * 100}%`, width: `${(r - l) * 100}%`, height: `${(b - t) * 100}%`,
+        });
+        extractCropBox.classList.remove("hidden");
+    }
+
+    async function openCrop() {
+        if (!extractState.file) return;
+        extractCropView.classList.remove("hidden");
+        extractPreview.classList.add("hidden");
+        extractCropBtn.classList.add("hidden");
+        extractState.cropDraft = extractState.box;
+        drawCropBox(extractState.cropDraft);
+        extractCropApplyBtn.disabled = !extractState.cropDraft;
+
+        const page = extractPage.value || "1";
+        if (extractState.preview && extractState.preview.page === page) {
+            extractCropImg.src = extractState.preview.url;
+            return;
+        }
+        // The server sends the image upright (phone EXIF rotation applied, PDF page rendered), so
+        // the box drawn here lines up with what the cut-out uses.
+        extractCropImg.src = "";
+        showSigHint("Loading the image…", "info");
+        const form = new FormData();
+        form.append("file", extractState.file);
+        form.append("page", page);
+        form.append("preview", "1");
+        const file = extractState.file;
+        try {
+            const res = await fetch("/api/extract-signature", { method: "POST", body: form });
+            const data = await res.json().catch(() => ({}));
+            if (file !== extractState.file) return; // a different file was picked meanwhile
+            if (!res.ok || !data.success) throw new Error(data.error || `Couldn't open the image (${res.status}).`);
+            extractState.preview = { page, url: data.image };
+            extractCropImg.src = data.image;
+            showSigHint(null);
+        } catch (err) {
+            showSigHint(err.message || "Couldn't open the image.");
+        }
+    }
+
+    function initCropDrawing() {
+        let start = null;
+        const toFrac = (e) => {
+            const rect = extractCropStage.getBoundingClientRect();
+            const clamp = (v) => Math.min(1, Math.max(0, v));
+            return [clamp((e.clientX - rect.left) / rect.width), clamp((e.clientY - rect.top) / rect.height)];
+        };
+        const boxFrom = (a, b) => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])];
+
+        extractCropStage.addEventListener("pointerdown", (e) => {
+            if (!extractCropImg.src) return;
+            start = toFrac(e);
+            extractCropStage.setPointerCapture(e.pointerId);
+            e.preventDefault();
+        });
+        extractCropStage.addEventListener("pointermove", (e) => {
+            if (!start) return;
+            drawCropBox(boxFrom(start, toFrac(e)));
+        });
+        const finish = (e) => {
+            if (!start) return;
+            const box = boxFrom(start, toFrac(e));
+            start = null;
+            // A click (or a sliver) isn't a crop: keep the previous box.
+            if (box[2] - box[0] < 0.02 || box[3] - box[1] < 0.02) {
+                drawCropBox(extractState.cropDraft);
+                return;
+            }
+            extractState.cropDraft = box;
+            drawCropBox(box);
+            extractCropApplyBtn.disabled = false;
+        };
+        extractCropStage.addEventListener("pointerup", finish);
+        extractCropStage.addEventListener("pointercancel", () => { start = null; drawCropBox(extractState.cropDraft); });
+    }
+
     if (addAndKeepSigBtn) {
         addAndKeepSigBtn.addEventListener("click", async () => {
             const activeTab = document.querySelector(".modal-tab.active").dataset.tab;
             let sigData = store.state.signature.activeDataUrl;
+
+            if (activeTab === "extract") {
+                if (!extractState.dataUrl || extractState.busy) {
+                    showSigHint(extractState.busy ? "Still extracting…" : "Choose a photo or scan first.");
+                    return;
+                }
+                await store.saveSignatureToLibrary(extractState.dataUrl, "Extracted Signature");
+                showSigHint("Saved to your library.", "info");
+                return;
+            }
 
             if (activeTab === "draw" && canvasCtx) {
                 // trimCanvas() returns null for a blank canvas -- don't fall back to capturing the
@@ -2196,6 +2439,13 @@ document.addEventListener("DOMContentLoaded", () => {
                 return;
             }
             await store.saveSignatureToLibrary(sigData, "Handwritten Signature");
+        } else if (activeTab === "extract") {
+            if (!extractState.dataUrl || extractState.busy) {
+                showSigHint(extractState.busy ? "Still extracting…" : "Choose a photo or scan first.");
+                return;
+            }
+            sigData = extractState.dataUrl;
+            await store.saveSignatureToLibrary(sigData, "Extracted Signature");
         } else if (activeTab === "upload" && sigData) {
             await store.saveSignatureToLibrary(sigData, "Uploaded Signature");
         } else if (activeTab === "library" && selectedLibSigIds.size > 0) {

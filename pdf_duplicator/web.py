@@ -9,6 +9,7 @@ from pypdf import PdfReader
 
 import fitz  # PyMuPDF for rendering page preview images
 
+from pdf_duplicator import signature_ai
 from pdf_duplicator.convert import convert_to_pdf, SUPPORTED_EXTENSIONS
 from pdf_duplicator.core import duplicate_pdf, duplicate_pages, add_signature_to_pdf, merge_pdfs, all_text_font_coverage, text_font_catalog
 
@@ -173,7 +174,43 @@ def healthz():
 @app.route("/")
 def index():
     return render_template("index.html", font_catalog=text_font_catalog(), font_coverage=all_text_font_coverage(),
-                           document_extensions=sorted(SUPPORTED_EXTENSIONS))
+                           document_extensions=sorted(SUPPORTED_EXTENSIONS),
+                           signature_ai_available=signature_ai.ai_available())
+
+
+@app.route("/api/extract-signature", methods=["POST"])
+def extract_signature_endpoint():
+    """
+    Takes a signature out of a photo/scan/PDF page and returns it as a transparent PNG data URL.
+    Form fields: file (required), page (PDF page, default 1), sensitivity (0-100, default 50),
+    box (JSON [l,t,r,b] from a previous call or a crop the user drew -- skips the Claude call),
+    exact_box ("1" when box is a user crop: use it as-is), use_ai ("0" to skip Claude and treat
+    the whole image as the signature), preview ("1" returns the upright image to crop on instead).
+    """
+    upload = request.files.get("file")
+    if not upload:
+        return jsonify({"error": "Choose a photo or scan of the signature."}), 400
+    try:
+        page = int(request.form.get("page", 1))
+        sensitivity = float(request.form.get("sensitivity", 50))
+        box = None
+        if request.form.get("box"):
+            box = [float(v) for v in json.loads(request.form["box"])]
+            if len(box) != 4:
+                raise ValueError
+    except (ValueError, TypeError):
+        return jsonify({"error": "Invalid page, sensitivity or box."}), 400
+    use_ai = request.form.get("use_ai", "1") != "0"
+    data, filename = upload.read(), upload.filename or ""
+    try:
+        if request.form.get("preview") == "1":
+            # The upright image (or rendered PDF page) to draw a crop box on.
+            return jsonify({"success": True, "image": signature_ai.preview_data_url(data, filename, page)})
+        result = signature_ai.extract_signature(data, filename, page=page, box=box, sensitivity=sensitivity,
+                                                use_ai=use_ai, exact_box=request.form.get("exact_box") == "1")
+    except signature_ai.SignatureAIError as e:
+        return jsonify({"error": str(e)}), 422
+    return jsonify({"success": True, **result})
 
 def _upload_path(file_id):
     """

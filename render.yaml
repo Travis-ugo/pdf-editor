@@ -14,3 +14,6 @@ services:
       # Uploaded and saved files are deleted after this many seconds.
       - key: PDF_STUDIO_FILE_TTL
         value: "10800"
+      # Claude API key for "AI extract" in the signature studio. Set the value in the Render dashboard.
+      - key: ANTHROPIC_API_KEY
+        sync: false
