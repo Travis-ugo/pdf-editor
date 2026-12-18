@@ -22,6 +22,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const mergeControlsCard = document.getElementById("mergeControlsCard");
     const duplicateControlsCard = document.getElementById("duplicateControlsCard");
     const cloneControlsCard = document.getElementById("cloneControlsCard");
+    const removeControlsCard = document.getElementById("removeControlsCard");
     
     // Merge Controls
     const mergeDropzone = document.getElementById("mergeDropzone");
@@ -119,6 +120,15 @@ document.addEventListener("DOMContentLoaded", () => {
     const dupCountInput = document.getElementById("dupCountInput");
     const stepperMinusBtn = document.getElementById("stepperMinusBtn");
     const stepperPlusBtn = document.getElementById("stepperPlusBtn");
+
+    // Remove Pages Inputs. pagesToRemove holds 1-based page numbers; the text field and the
+    // thumbnail toggles both edit it, and each redraws from it.
+    const removePagesInput = document.getElementById("removePagesInput");
+    const removeCurrentPageBtn = document.getElementById("removeCurrentPageBtn");
+    const removeClearBtn = document.getElementById("removeClearBtn");
+    const removeSummary = document.getElementById("removeSummary");
+    let pagesToRemove = new Set();
+    let removeSpecError = "";
 
     // Signature Studio Modal
     const sigStudioModal = document.getElementById("sigStudioModal");
@@ -259,6 +269,7 @@ document.addEventListener("DOMContentLoaded", () => {
         if (mergeControlsCard) mergeControlsCard.classList.add("hidden");
         duplicateControlsCard.classList.add("hidden");
         cloneControlsCard.classList.add("hidden");
+        if (removeControlsCard) removeControlsCard.classList.add("hidden");
 
         if (documentUploadCard) documentUploadCard.classList.remove("hidden");
 
@@ -283,7 +294,12 @@ document.addEventListener("DOMContentLoaded", () => {
             cloneControlsCard.classList.remove("hidden");
             actionBtnText.textContent = "Save";
             clearStageOverlays();
+        } else if (mode === "remove") {
+            if (removeControlsCard) removeControlsCard.classList.remove("hidden");
+            actionBtnText.textContent = "Save";
+            clearStageOverlays();
         }
+        syncRemoveMarks();
         updateSaveBtn();
     });
 
@@ -462,6 +478,8 @@ document.addEventListener("DOMContentLoaded", () => {
             hasEdits = hasDoc && store.state.signature.activeSignaturesOnDoc && store.state.signature.activeSignaturesOnDoc.length > 0;
         } else if (mode === "merge") {
             hasEdits = store.state.merge.files && store.state.merge.files.length > 0;
+        } else if (mode === "remove") {
+            hasEdits = hasDoc && !removeSpecError && pagesToRemove.size > 0 && pagesToRemove.size < (doc.totalPages || 0);
         } else {
             // duplicate / clone just need a doc
             hasEdits = hasDoc;
@@ -696,6 +714,7 @@ document.addEventListener("DOMContentLoaded", () => {
             passwordSection.classList.add("hidden");
         }
 
+        setPagesToRemove(new Set(), { fromInput: false });
         renderStagePage(1);
         renderThumbnails();
         updateSaveBtn();
@@ -715,6 +734,7 @@ document.addEventListener("DOMContentLoaded", () => {
         thumbnailRibbon.classList.add("hidden");
         emptyStageNotice.classList.remove("hidden");
         clearStageOverlays();
+        setPagesToRemove(new Set(), { fromInput: false });
         updateSaveBtn();
     });
 
@@ -750,6 +770,7 @@ document.addEventListener("DOMContentLoaded", () => {
         document.querySelectorAll(".thumb-card").forEach((card, idx) => {
             card.classList.toggle("active", idx === pageNum - 1);
         });
+        syncRemoveMarks();
     });
 
     // Only the first pages arrive with the upload; the rest are rendered on demand and cached.
@@ -802,14 +823,142 @@ document.addEventListener("DOMContentLoaded", () => {
             const card = document.createElement("div");
             card.className = `thumb-card ${idx === 0 ? 'active' : ''}`;
             card.dataset.page = idx + 1;
-            card.innerHTML = `<span class="thumb-img"><img alt=""></span><span class="thumb-label">Page ${idx + 1}</span>`;
+            card.innerHTML = `<span class="thumb-img"><img alt=""></span><span class="thumb-label">Page ${idx + 1}</span>`
+                + `<button type="button" class="thumb-remove-btn" aria-pressed="false" title="Remove page ${idx + 1}">`
+                + `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>`;
             const src = doc.pagePreviews[idx];
             if (src) card.querySelector("img").src = src;
             else if (thumbObserver) thumbObserver.observe(card);
             card.addEventListener("click", () => renderStagePage(idx + 1));
+            card.querySelector(".thumb-remove-btn").addEventListener("click", (e) => {
+                e.stopPropagation();  // marking a page shouldn't also jump to it
+                toggleRemovePage(idx + 1);
+            });
             thumbnailRibbon.appendChild(card);
         }
+        syncRemoveMarks();
     }
+
+    // --- Remove Pages ---
+    // Reads "2, 5-7" into a Set of page numbers. Unlike the server's parser this tolerates
+    // spaces, repeats and reversed ranges ("7-5"), since it runs on every keystroke.
+    function parseRemoveSpec(text, totalPages) {
+        const pages = new Set();
+        for (const raw of text.split(",")) {
+            const part = raw.trim();
+            if (!part) continue;
+            const m = part.match(/^(\d+)\s*(?:-\s*(\d+))?$/);
+            if (!m) throw new Error(`"${part}" isn't a page number or range`);
+            let a = Number(m[1]), b = m[2] ? Number(m[2]) : a;
+            if (a > b) [a, b] = [b, a];
+            if (a < 1 || b > totalPages) throw new Error(`This document has pages 1–${totalPages}`);
+            for (let n = a; n <= b; n++) pages.add(n);
+        }
+        return pages;
+    }
+
+    // The shortest spec for a set of pages: {2,5,6,7} -> "2, 5-7"
+    function formatRemoveSpec(pages) {
+        const sorted = [...pages].sort((a, b) => a - b);
+        const parts = [];
+        for (let i = 0; i < sorted.length; i++) {
+            const start = sorted[i];
+            while (i + 1 < sorted.length && sorted[i + 1] === sorted[i] + 1) i++;
+            parts.push(start === sorted[i] ? `${start}` : `${start}-${sorted[i]}`);
+        }
+        return parts.join(", ");
+    }
+
+    function setPagesToRemove(pages, { fromInput }) {
+        pagesToRemove = pages;
+        removeSpecError = "";
+        // While the user is typing, leave their text alone; otherwise show the tidy form.
+        if (!fromInput && removePagesInput) removePagesInput.value = formatRemoveSpec(pages);
+        syncRemoveMarks();
+        updateSaveBtn();
+    }
+
+    function toggleRemovePage(pageNum) {
+        const next = new Set(pagesToRemove);
+        if (next.has(pageNum)) next.delete(pageNum); else next.add(pageNum);
+        setPagesToRemove(next, { fromInput: false });
+    }
+
+    function syncRemoveMarks() {
+        const inRemoveMode = store.state.currentMode === "remove";
+        const total = store.state.document.totalPages || 0;
+        document.querySelectorAll("#thumbnailRibbon .thumb-card").forEach(card => {
+            const n = Number(card.dataset.page);
+            const marked = inRemoveMode && pagesToRemove.has(n);
+            card.classList.toggle("marked-remove", marked);
+            const btn = card.querySelector(".thumb-remove-btn");
+            if (btn) {
+                btn.setAttribute("aria-pressed", marked ? "true" : "false");
+                const tip = marked ? `Keep page ${n}` : `Remove page ${n}`;
+                // tooltips.js keeps the text in data-tip while hovered and in title otherwise
+                if (btn.hasAttribute("title") || !btn.dataset.tipFromTitle) btn.title = tip;
+                if (btn.dataset.tipFromTitle) btn.dataset.tip = tip;
+                btn.setAttribute("aria-label", tip);
+            }
+        });
+        const current = store.state.document.currentPage || 1;
+        pdfCanvasContainer.classList.toggle("marked-remove", inRemoveMode && pagesToRemove.has(current));
+
+        if (!removeSummary) return;
+        if (removeCurrentPageBtn) {
+            removeCurrentPageBtn.textContent = pagesToRemove.has(current) ? `Keep page ${current}` : `Remove page ${current}`;
+            removeCurrentPageBtn.disabled = !total;
+        }
+        if (removeClearBtn) removeClearBtn.disabled = pagesToRemove.size === 0;
+        removeSummary.classList.toggle("is-error", !!removeSpecError || (total > 0 && pagesToRemove.size >= total));
+        if (removeSpecError) {
+            removeSummary.textContent = removeSpecError;
+        } else if (!total) {
+            removeSummary.textContent = "Open a document first.";
+        } else if (pagesToRemove.size === 0) {
+            removeSummary.textContent = `No pages chosen. All ${total} page${total !== 1 ? "s" : ""} will be kept.`;
+        } else if (pagesToRemove.size >= total) {
+            removeSummary.textContent = "That's every page. Keep at least one.";
+        } else {
+            const kept = total - pagesToRemove.size;
+            removeSummary.textContent = `Removing ${pagesToRemove.size} page${pagesToRemove.size !== 1 ? "s" : ""}, keeping ${kept} of ${total}.`;
+        }
+    }
+
+    if (removePagesInput) {
+        removePagesInput.addEventListener("input", () => {
+            const total = store.state.document.totalPages || 0;
+            try {
+                setPagesToRemove(parseRemoveSpec(removePagesInput.value, total), { fromInput: true });
+            } catch (err) {
+                removeSpecError = err.message;
+                syncRemoveMarks();
+                updateSaveBtn();
+            }
+        });
+        // Tidy the text ("7-5,2" -> "2, 5-7") once the user is done with the field.
+        removePagesInput.addEventListener("blur", () => {
+            if (!removeSpecError) removePagesInput.value = formatRemoveSpec(pagesToRemove);
+        });
+    }
+    if (removeCurrentPageBtn) {
+        removeCurrentPageBtn.addEventListener("click", () => toggleRemovePage(store.state.document.currentPage || 1));
+    }
+    if (removeClearBtn) {
+        removeClearBtn.addEventListener("click", () => setPagesToRemove(new Set(), { fromInput: false }));
+    }
+    // Delete / Backspace marks or unmarks the page on screen; arrow keys move between pages.
+    document.addEventListener("keydown", (e) => {
+        if (store.state.currentMode !== "remove" || !store.state.document.totalPages) return;
+        const el = document.activeElement;
+        if (el && (["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName) || el.isContentEditable)) return;
+        if (document.querySelector(".apple-modal-backdrop:not(.hidden)")) return;
+        if (e.metaKey || e.ctrlKey || e.altKey) return;
+        if (e.key === "Delete" || e.key === "Backspace") {
+            e.preventDefault();
+            toggleRemovePage(store.state.document.currentPage || 1);
+        }
+    });
 
     // CSS px (pre-stage-zoom) per PDF point. Overlay elements are positioned in this space via
     // plain `left`/`top`/`width`/`height`, and the stage's zoom transform (see setStageZoom) then
@@ -3237,6 +3386,19 @@ document.addEventListener("DOMContentLoaded", () => {
                 formData.append("custom_filename", customOutputFilenameInput.value.trim());
             }
 
+        } else if (store.state.currentMode === "remove") {
+            if (removeSpecError || pagesToRemove.size === 0) {
+                showStatus(removeSpecError || "Choose at least one page to remove.", "error");
+                actionSpinner.classList.add("hidden");
+                processActionBtn.disabled = false;
+                return;
+            }
+            endpoint = "/api/remove-pages";
+            formData.append("pages_spec", formatRemoveSpec(pagesToRemove).replace(/\s/g, ""));
+            if (customOutputFilenameInput && customOutputFilenameInput.value.trim()) {
+                formData.append("custom_filename", customOutputFilenameInput.value.trim());
+            }
+
         } else if (store.state.currentMode === "clone") {
             endpoint = "/api/clone";
             if (customOutputFilenameInput && customOutputFilenameInput.value.trim()) {
@@ -4394,12 +4556,14 @@ document.addEventListener("DOMContentLoaded", () => {
         url: null,
         file: null,
         timer: null,
+        hideTimer: null,
         hovered: false
     };
     const SAVE_RESULT_TITLES = {
         sign: "Signed PDF saved",
         merge: "Merged PDF saved",
         duplicate: "Pages duplicated",
+        remove: "Pages removed",
         clone: "Copy saved"
     };
 
@@ -4412,8 +4576,10 @@ document.addEventListener("DOMContentLoaded", () => {
     function hideSaveResult() {
         if (!saveResult.card) return;
         clearTimeout(saveResult.timer);
+        clearTimeout(saveResult.hideTimer);
+        if (saveResult.card.classList.contains("hidden")) return;
         saveResult.card.classList.add("leaving");
-        setTimeout(() => {
+        saveResult.hideTimer = setTimeout(() => {
             saveResult.card.classList.add("hidden");
             saveResult.card.classList.remove("leaving");
         }, 180);
@@ -4450,6 +4616,9 @@ document.addEventListener("DOMContentLoaded", () => {
         } catch (e) { /* File constructor unsupported */ }
         saveResult.share.classList.toggle("hidden", !saveResult.file);
 
+        // A hide still fading out (e.g. from switching mode just before saving) must not
+        // swallow this card once its timer fires.
+        clearTimeout(saveResult.hideTimer);
         saveResult.card.classList.remove("hidden", "leaving");
         // Restart the entrance animation for back-to-back saves.
         saveResult.card.classList.remove("entering");

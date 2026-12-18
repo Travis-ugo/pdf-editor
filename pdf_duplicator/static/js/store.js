@@ -15,7 +15,7 @@ class PDFStudioStore {
         
         // Initial State
         this.state = {
-            currentMode: "sign", // "sign" | "duplicate" | "clone"
+            currentMode: "sign", // "sign" | "merge" | "duplicate" | "remove" | "clone"
             theme: localStorage.getItem("pdf_studio_theme") || "light-mode",
             
             // Document State

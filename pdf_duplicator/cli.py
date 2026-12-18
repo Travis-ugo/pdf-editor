@@ -1,6 +1,6 @@
 import click
 import sys
-from pdf_duplicator.core import duplicate_pdf, duplicate_pages, add_signature_to_pdf, merge_pdfs
+from pdf_duplicator.core import duplicate_pdf, duplicate_pages, remove_pages, add_signature_to_pdf, merge_pdfs
 
 @click.group()
 def cli():
@@ -62,6 +62,35 @@ def duplicate_pgs(input_file, output_file, pages, count, password, repeat_sequen
     try:
         duplicate_pages(input_file, output_file, pages_spec=pages, count=count, password=password, repeat_sequence=repeat_sequence)
         click.secho("Success! PDF pages duplicated successfully.", fg="green")
+    except Exception as e:
+        click.secho(f"Error: {e}", fg="red", err=True)
+        sys.exit(1)
+
+@cli.command(name="remove-pages")
+@click.argument('input_file', type=click.Path(exists=True, dir_okay=False))
+@click.argument('output_file', type=click.Path(writable=True, dir_okay=False))
+@click.option('--pages', '-g', required=True, help='Pages to remove (e.g. "2", "4-6", "1,3,8").')
+@click.option('--password', '-p', default=None, help='Password for encrypted PDF files.')
+def remove_pgs(input_file, output_file, pages, password):
+    """
+    Remove pages from a PDF file, keeping the rest in order.
+    """
+    click.echo(f"Removing pages {pages} from {input_file} -> {output_file}...")
+
+    from pypdf import PdfReader
+    try:
+        reader = PdfReader(input_file)
+        is_encrypted = reader.is_encrypted
+    except Exception as e:
+        click.secho(f"Error reading file: {e}", fg="red", err=True)
+        sys.exit(1)
+
+    if is_encrypted and not password:
+        password = click.prompt("PDF is encrypted. Enter password", hide_input=True)
+
+    try:
+        removed = remove_pages(input_file, output_file, pages, password=password)
+        click.secho(f"Success! Removed {removed} page{'s' if removed != 1 else ''}.", fg="green")
     except Exception as e:
         click.secho(f"Error: {e}", fg="red", err=True)
         sys.exit(1)

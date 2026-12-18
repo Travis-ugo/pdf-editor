@@ -4379,3 +4379,60 @@ body.dark-mode .ui-tooltip-title kbd { background: rgba(0, 0, 0, 0.08); }
 @media (prefers-reduced-motion: reduce) {
     .ui-tooltip, .ui-tooltip.visible { transition: none; }
 }
+
+/* --- Remove pages mode --- */
+.thumb-remove-btn {
+    display: none;
+    margin-left: auto;
+    width: 24px;
+    height: 24px;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    background: none;
+    color: var(--text-tertiary);
+    cursor: pointer;
+}
+.app-container[data-mode="remove"] .thumb-remove-btn { display: inline-flex; }
+.thumb-remove-btn:hover,
+.thumb-remove-btn:focus-visible { background: var(--bg-glass-hover); color: var(--apple-red); }
+
+.thumb-card.marked-remove .thumb-img { opacity: 0.35; }
+.thumb-card.marked-remove .thumb-label {
+    color: var(--text-tertiary);
+    text-decoration: line-through;
+}
+.thumb-card.marked-remove .thumb-remove-btn {
+    background: var(--apple-red);
+    color: #fff;
+}
+
+.pdf-canvas-container.marked-remove #pdfPageImg { opacity: 0.35; filter: grayscale(1); }
+.pdf-canvas-container.marked-remove::after {
+    content: "Will be removed";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    padding: 6px 14px;
+    border-radius: var(--pill-radius, 999px);
+    background: var(--apple-red);
+    color: #fff;
+    font-size: 13px;
+    font-weight: 600;
+    pointer-events: none;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.2);
+}
+
+.remove-pages-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.remove-pages-actions .chip-btn:disabled { opacity: 0.45; cursor: default; }
+.remove-summary {
+    margin: 10px 0 0;
+    font-size: 11.5px;
+    line-height: 1.45;
+    color: var(--text-secondary);
+}
+.remove-summary.is-error { color: var(--apple-red); }

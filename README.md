@@ -6,6 +6,7 @@ A lightweight, robust Python command-line interface (CLI) tool and library desig
 
 - **Clone / Decrypt PDFs**: Make a direct duplicate of any PDF file. If the file is password-encrypted, you can provide the password to output a fully decrypted PDF copy.
 - **Duplicate Pages**: Replicate specific pages (using list/range syntax like `1-3,5`) or the entire document a specified number of times.
+- **Remove Pages**: Delete pages you don't need (`2, 5-7`); the rest keep their order, bookmarks and links. In the web app, use **Remove** mode and click the × beside each page.
 - **Flexible Ordering**: Replicate pages sequentially (e.g. page 1 twice, page 2 twice: `p1, p1, p2, p2`) or repeat the entire selected page sequence (e.g., `p1, p2, p1, p2`).
 - **Interactive Prompts**: Securely prompts for passwords in the console if an encrypted file is detected.
 
@@ -114,6 +115,15 @@ You can specify which pages to process using `-g` or `--pages` with lists and ra
 # Replicate pages 1, 2, 3, and 5 three times each
 # Results in: Page 1, Page 1, Page 1, Page 2, Page 2, Page 2, ...
 python run.py duplicate-pages input.pdf output.pdf --pages "1-3,5" --count 3
+```
+
+### 3. Removing Pages From a PDF
+
+Use the `remove-pages` subcommand with the pages to delete. Everything else is kept, in order.
+Removing every page is refused, since a PDF needs at least one.
+```bash
+# Drop page 2 and pages 5 to 7
+python run.py remove-pages input.pdf output.pdf --pages "2,5-7"
 ```
 
 ---

@@ -77,6 +77,10 @@
                 <span class="rail-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M4 16a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h11a1 1 0 0 1 1 1"/></svg></span>
                 <span class="rail-label">Duplicate</span>
             </button>
+            <button class="segmented-item rail-btn" data-mode="remove" title="Remove pages: delete pages you don't need from the PDF">
+                <span class="rail-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/><path d="M9 15h6"/></svg></span>
+                <span class="rail-label">Remove</span>
+            </button>
             <button class="segmented-item rail-btn" data-mode="clone" title="Clone & Unlock: save an exact copy, or an unlocked copy of a password-protected PDF">
                 <span class="rail-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/></svg></span>
                 <span class="rail-label">Clone</span>
@@ -558,6 +562,25 @@
                             </label>
                         </div>
                     </div>
+                </section>
+
+                <!-- REMOVE PAGES MODE CONTROLS -->
+                <section id="removeControlsCard" class="panel-section mode-card hidden">
+                    <div class="section-title">Remove pages</div>
+                    <p class="tray-subtext">Click the <strong>×</strong> beside a page under Pages, or type page numbers. Everything else stays, in the same order.</p>
+                    <div class="form-group margin-top-sm">
+                        <label class="form-label" for="removePagesInput">Pages to remove</label>
+                        <input type="text" id="removePagesInput" class="apple-input" placeholder="e.g. 2, 5-7" autocomplete="off" spellcheck="false">
+                    </div>
+                    <div class="remove-pages-actions margin-top-sm">
+                        <button type="button" id="removeCurrentPageBtn" class="chip-btn" title="Mark or unmark the page you're looking at (Delete)">Current page</button>
+                        <button type="button" id="removeClearBtn" class="chip-btn" title="Keep every page">Clear</button>
+                    </div>
+                    <p id="removeSummary" class="remove-summary" aria-live="polite"></p>
+                    <p class="redact-note margin-top-sm">
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v4m0 4h.01"/></svg>
+                        <span>Saving makes a new PDF without these pages. Your original file isn't changed.</span>
+                    </p>
                 </section>
 
                 <!-- CLONE MODE CONTROLS -->

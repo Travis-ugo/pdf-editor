@@ -115,6 +115,43 @@ def duplicate_pages(input_path, output_path, pages_spec=None, count=1, password=
     with open(output_path, "wb") as f:
         writer.write(f)
 
+
+def remove_pages(input_path, output_path, pages_spec, password=None):
+    """
+    Writes a copy of the PDF without the pages in pages_spec (1-indexed, e.g. '2, 5-7').
+    The rest of the document (bookmarks, links, metadata) is kept, and pages keep their order.
+    Returns the number of pages removed.
+    """
+    if not os.path.exists(input_path):
+        raise FileNotFoundError(f"Input file not found: {input_path}")
+
+    if pages_spec is None or not str(pages_spec).strip():
+        raise ValueError("Choose at least one page to remove.")
+
+    reader = PdfReader(input_path)
+
+    if reader.is_encrypted:
+        if not password:
+            raise ValueError("The PDF is encrypted. Please provide a password.")
+        if reader.decrypt(password) == 0:
+            raise ValueError("Incorrect password for the PDF file.")
+
+    total_pages = len(reader.pages)
+    to_remove = set(parse_page_range(pages_spec, total_pages))
+    if not to_remove:
+        raise ValueError("Choose at least one page to remove.")
+    if len(to_remove) >= total_pages:
+        raise ValueError("You can't remove every page: a PDF needs at least one page.")
+
+    writer = PdfWriter(clone_from=reader)
+    for idx in sorted(to_remove, reverse=True):
+        del writer.pages[idx]
+
+    with open(output_path, "wb") as f:
+        writer.write(f)
+    return len(to_remove)
+
+
 def merge_pdfs(pdf_inputs, output_path):
     """
     Merges multiple PDF documents into a single PDF.

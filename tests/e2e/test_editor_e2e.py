@@ -619,6 +619,42 @@ class EditorE2E(unittest.TestCase):
         out = self.save("e2e-dup")
         self.assertEqual([p.get_text().strip() for p in fitz.open(out)], ["Page 2"] * 3)
 
+    def test_remove_mode_thumbnails_and_field_stay_in_sync(self):
+        self.open_pdf(self.sample)
+        # The × toggles only exist in remove mode
+        self.assertTrue(self.page.locator(".thumb-remove-btn").first.is_hidden())
+        self.page.click('.rail-btn[data-mode="remove"]')
+        self.assertTrue(self.page.is_disabled("#processActionBtn"))
+
+        self.page.locator(".thumb-card").nth(1).locator(".thumb-remove-btn").click()
+        self.assertEqual(self.page.input_value("#removePagesInput"), "2")
+        self.assertEqual(self.page.inner_text("#currentPageNum"), "1")  # marking doesn't navigate
+        self.assertIn("marked-remove", self.page.get_attribute(".thumb-card >> nth=1", "class"))
+        self.assertIn("keeping 2 of 3", self.page.inner_text("#removeSummary"))
+
+        # Delete marks the page on screen
+        self.page.locator(".thumb-card").nth(2).click()
+        self.page.keyboard.press("Delete")
+        self.assertEqual(self.page.input_value("#removePagesInput"), "2-3")
+        self.assertIn("marked-remove", self.page.get_attribute("#pdfCanvasContainer", "class"))
+
+        # Typing replaces the marks; every page is refused before reaching the server
+        self.page.fill("#removePagesInput", "1-3")
+        self.assertTrue(self.page.is_disabled("#processActionBtn"))
+        self.assertIn("Keep at least one", self.page.inner_text("#removeSummary"))
+        self.page.fill("#removePagesInput", "9")
+        self.assertTrue(self.page.is_disabled("#processActionBtn"))
+        self.assertIn("pages 1–3", self.page.inner_text("#removeSummary"))
+
+        self.page.fill("#removePagesInput", "3,1")
+        self.assertEqual(self.page.locator(".thumb-card.marked-remove").count(), 2)
+        out = self.save("e2e-remove")
+        self.assertEqual([p.get_text().strip() for p in fitz.open(out)], ["Page 2"])
+
+        # Marks only show in remove mode
+        self.page.click('.rail-btn[data-mode="sign"]')
+        self.assertEqual(self.page.locator(".thumb-card.marked-remove").count(), 0)
+
     def test_merge_mode(self):
         a = make_pdf(os.path.join(self.fixtures, "a.pdf"), pages=1, label="A")
         b = make_pdf(os.path.join(self.fixtures, "b.pdf"), pages=2, label="B")

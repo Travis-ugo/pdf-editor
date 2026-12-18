@@ -11,7 +11,7 @@ import fitz  # PyMuPDF for rendering page preview images
 
 from pdf_duplicator import signature_ai
 from pdf_duplicator.convert import convert_to_pdf, SUPPORTED_EXTENSIONS
-from pdf_duplicator.core import duplicate_pdf, duplicate_pages, add_signature_to_pdf, merge_pdfs, all_text_font_coverage, text_font_catalog
+from pdf_duplicator.core import duplicate_pdf, duplicate_pages, remove_pages, add_signature_to_pdf, merge_pdfs, all_text_font_coverage, text_font_catalog
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 TEMPLATE_DIR = os.path.join(BASE_DIR, "templates")
@@ -586,6 +586,61 @@ def duplicate_pdf_endpoint():
     except ValueError as e:  # bad input: page range, password, count, overlay fields...
         return jsonify({"error": str(e)}), 400
     except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+@app.route("/api/remove-pages", methods=["POST"])
+def remove_pages_endpoint():
+    """
+    Removes the pages in pages_spec and returns the shorter PDF.
+    """
+    file_id = request.form.get("file_id")
+    password = request.form.get("password") or None
+    pages_spec = request.form.get("pages_spec") or None
+
+    input_path = _upload_path(file_id) if file_id else None
+
+    if not input_path:
+        file_id, input_path, error = _save_fallback_upload()
+        if error:
+            return error
+
+    default_output_name = f"pages_removed_{file_id[:6]}.pdf"
+    custom_name = request.form.get("custom_filename") or request.form.get("output_filename")
+    output_filename = sanitize_output_filename(default_output_name, custom_name)
+    output_filename, output_path, download_url = unique_output_path(output_filename)
+
+    try:
+        removed = remove_pages(input_path, output_path, pages_spec, password=password)
+
+        saved_user_path = save_to_user_downloads(output_path, output_filename)
+
+        if request.headers.get("Accept") == "application/json":
+            return jsonify({
+                "success": True,
+                "message": f"Removed {removed} page{'s' if removed != 1 else ''}.",
+                "removed": removed,
+                "download_url": download_url,
+                "filename": output_filename,
+                "save_location": saved_user_path
+            })
+
+        response = send_file(
+            output_path,
+            as_attachment=True,
+            download_name=output_filename,
+            mimetype="application/pdf"
+        )
+        response.headers["X-Download-Url"] = download_url
+        response.headers["X-File-Path"] = saved_user_path
+        response.headers["Access-Control-Expose-Headers"] = "X-Download-Url, X-File-Path"
+        return response
+    except ValueError as e:  # bad page range, every page chosen, wrong password...
+        if os.path.exists(output_path):
+            os.remove(output_path)
+        return jsonify({"error": str(e)}), 400
+    except Exception as e:
+        if os.path.exists(output_path):
+            os.remove(output_path)
         return jsonify({"error": str(e)}), 500
 
 @app.route("/api/clone", methods=["POST"])
